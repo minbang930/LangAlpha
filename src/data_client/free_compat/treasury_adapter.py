@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import xml.etree.ElementTree as ET
+from datetime import date
 from typing import Any
 
 import httpx
@@ -84,17 +85,31 @@ class TreasuryAdapter:
     ) -> list[dict[str, Any]]:
         async def _fetch() -> list[dict[str, Any]]:
             client = await self._get_client()
-            response = await client.get(
-                "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml",
-                params={
-                    "data": "yieldAll",
-                    **({"field_tdr_date_value": from_date} if from_date else {}),
-                    **({"field_tdr_date_value_1": to_date} if to_date else {}),
-                },
-                headers={"User-Agent": self._user_agent},
-            )
-            response.raise_for_status()
-            return parse_treasury_rates_xml(response.text)
+            rows: list[dict[str, Any]] = []
+            seen_dates: set[str] = set()
+            for year in _years_to_fetch(from_date, to_date):
+                response = await client.get(
+                    "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml",
+                    params={
+                        "data": "daily_treasury_yield_curve",
+                        "field_tdr_date_value": str(year),
+                    },
+                    headers={"User-Agent": self._user_agent},
+                )
+                response.raise_for_status()
+                for row in parse_treasury_rates_xml(response.text):
+                    row_date = row.get("date")
+                    if not row_date or row_date in seen_dates:
+                        continue
+                    if from_date and row_date < from_date:
+                        continue
+                    if to_date and row_date > to_date:
+                        continue
+                    seen_dates.add(row_date)
+                    rows.append(row)
+
+            rows.sort(key=lambda row: row.get("date", ""), reverse=True)
+            return rows
 
         cache_key = f"treasury:{from_date or 'latest'}:{to_date or 'latest'}"
         return await self._cache.get_or_set(cache_key, _fetch)
@@ -107,3 +122,17 @@ class TreasuryAdapter:
         if self._http_client is None or self._http_client.is_closed:
             self._http_client = httpx.AsyncClient(timeout=30.0, follow_redirects=True)
         return self._http_client
+
+
+def _years_to_fetch(from_date: str | None, to_date: str | None) -> list[int]:
+    if from_date:
+        start_year = int(from_date[:4])
+    elif to_date:
+        start_year = int(to_date[:4])
+    else:
+        start_year = date.today().year
+
+    end_year = int(to_date[:4]) if to_date else start_year
+    if end_year < start_year:
+        start_year, end_year = end_year, start_year
+    return list(range(start_year, end_year + 1))

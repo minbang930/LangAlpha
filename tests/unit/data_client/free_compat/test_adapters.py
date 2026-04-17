@@ -3,13 +3,16 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from src.data_client.free_compat.damodaran_adapter import parse_country_risk_premium_csv
-from src.data_client.free_compat.fred_adapter import parse_fred_series_observations
+from src.data_client.free_compat.fred_adapter import FREDAdapter, parse_fred_series_csv, parse_fred_series_observations
 from src.data_client.free_compat.sec_adapter import (
+    SECAdapter,
     normalize_companyfacts_statements,
     parse_revenue_by_segment_markdown,
 )
-from src.data_client.free_compat.treasury_adapter import parse_treasury_rates_xml
+from src.data_client.free_compat.treasury_adapter import TreasuryAdapter, parse_treasury_rates_xml
 
 
 _FIXTURES = Path(__file__).resolve().parents[3] / "fixtures" / "free_compat"
@@ -51,6 +54,17 @@ def test_parse_fred_series_observations():
     ]
 
 
+def test_parse_fred_series_csv_public_graph_format():
+    csv_text = "observation_date,GDP\n2024-10-01,29184.7\n2024-07-01,29016.2\n"
+
+    rows = parse_fred_series_csv(csv_text, limit=10)
+
+    assert rows == [
+        {"date": "2024-10-01", "value": 29184.7},
+        {"date": "2024-07-01", "value": 29016.2},
+    ]
+
+
 def test_parse_treasury_rates_xml():
     xml_text = (_FIXTURES / "treasury_yield_curve.xml").read_text(encoding="utf-8")
 
@@ -70,3 +84,97 @@ def test_parse_country_risk_premium_csv():
     assert rows[0]["country"] == "Brazil"
     assert rows[-1]["country"] == "United States"
     assert rows[-1]["totalEquityRiskPremium"] == 4.33
+
+
+@pytest.mark.asyncio
+async def test_sec_lookup_cik_uses_sec_www_tickers_url():
+    class _Response:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"0": {"ticker": "AAPL", "cik_str": 320193}}
+
+    class _Client:
+        def __init__(self):
+            self.requested_urls = []
+            self.is_closed = False
+
+        async def get(self, url, headers=None):
+            self.requested_urls.append((url, headers))
+            return _Response()
+
+        async def aclose(self):
+            self.is_closed = True
+
+    client = _Client()
+    adapter = SECAdapter(http_client=client)  # type: ignore[arg-type]
+
+    cik = await adapter._lookup_cik("AAPL")
+
+    assert cik == "0000320193"
+    assert client.requested_urls[0][0] == "https://www.sec.gov/files/company_tickers.json"
+
+
+@pytest.mark.asyncio
+async def test_fred_adapter_maps_unemployment_alias_to_unrate():
+    class _Response:
+        text = "observation_date,UNRATE\n2025-01-01,4.0\n"
+
+        def raise_for_status(self):
+            return None
+
+    class _Client:
+        def __init__(self):
+            self.calls = []
+            self.is_closed = False
+
+        async def get(self, url, params=None):
+            self.calls.append((url, params))
+            return _Response()
+
+        async def aclose(self):
+            self.is_closed = True
+
+    client = _Client()
+    adapter = FREDAdapter(http_client=client)  # type: ignore[arg-type]
+
+    rows = await adapter.get_indicator("unemployment", limit=5)
+
+    assert rows == [{"date": "2025-01-01", "value": 4.0}]
+    assert client.calls[0][1] == {"id": "UNRATE"}
+
+
+@pytest.mark.asyncio
+async def test_treasury_adapter_uses_live_dataset_name():
+    xml_text = (_FIXTURES / "treasury_yield_curve.xml").read_text(encoding="utf-8")
+
+    class _Response:
+        def __init__(self, text):
+            self.text = text
+
+        def raise_for_status(self):
+            return None
+
+    class _Client:
+        def __init__(self):
+            self.calls = []
+            self.is_closed = False
+
+        async def get(self, url, params=None, headers=None):
+            self.calls.append((url, params, headers))
+            return _Response(xml_text)
+
+        async def aclose(self):
+            self.is_closed = True
+
+    client = _Client()
+    adapter = TreasuryAdapter(http_client=client)  # type: ignore[arg-type]
+
+    rows = await adapter.get_rates(from_date="2025-01-01", to_date="2025-01-31")
+
+    assert rows[0]["date"] == "2025-01-30"
+    assert client.calls[0][1] == {
+        "data": "daily_treasury_yield_curve",
+        "field_tdr_date_value": "2025",
+    }

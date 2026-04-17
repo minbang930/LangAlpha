@@ -370,7 +370,7 @@ class SECAdapter:
 
         client = await self._get_client()
         response = await client.get(
-            f"{_SEC_BASE_URL}/files/company_tickers.json",
+            "https://www.sec.gov/files/company_tickers.json",
             headers={"User-Agent": self._user_agent},
         )
         response.raise_for_status()

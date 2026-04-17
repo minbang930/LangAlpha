@@ -15,6 +15,9 @@ from .cache import AsyncTTLCache
 DEFAULT_FRED_SERIES_MAP: dict[str, str] = {
     "GDP": "GDP",
     "CPI": "CPIAUCSL",
+    "gdp": "GDP",
+    "cpi": "CPIAUCSL",
+    "unemployment": "UNRATE",
     "unemploymentRate": "UNRATE",
     "federalFundsRate": "FEDFUNDS",
     "inflationRate": "FPCPITOTLZGUSA",
@@ -52,16 +55,28 @@ def parse_fred_series_csv(text: str, limit: int = 50) -> list[dict[str, Any]]:
     """Parse public FRED CSV data when an API key is not configured."""
 
     reader = csv.DictReader(io.StringIO(text))
+    fieldnames = reader.fieldnames or []
+    if not fieldnames:
+        return []
+
+    date_key = next(
+        (name for name in fieldnames if name and name.strip().lower() in {"date", "observation_date"}),
+        fieldnames[0],
+    )
+    value_key = next((name for name in fieldnames if name != date_key), None)
+    if value_key is None:
+        return []
+
     rows = []
     for row in reader:
-        value = row.get("VALUE")
+        value = row.get(value_key)
         if value in (None, ".", ""):
             continue
         try:
             normalized = float(value)
         except (TypeError, ValueError):
             continue
-        rows.append({"date": row.get("DATE"), "value": normalized})
+        rows.append({"date": row.get(date_key), "value": normalized})
 
     rows.sort(key=lambda item: item.get("date", ""), reverse=True)
     return rows[:limit]
@@ -85,7 +100,7 @@ class FREDAdapter:
         self._series_map = series_map or DEFAULT_FRED_SERIES_MAP
 
     async def get_indicator(self, name: str, limit: int = 50) -> list[dict[str, Any]]:
-        series_id = self._series_map.get(name, name)
+        series_id = self._resolve_series_id(name)
 
         async def _fetch() -> list[dict[str, Any]]:
             client = await self._get_client()
@@ -120,3 +135,14 @@ class FREDAdapter:
         if self._http_client is None or self._http_client.is_closed:
             self._http_client = httpx.AsyncClient(timeout=30.0)
         return self._http_client
+
+    def _resolve_series_id(self, name: str) -> str:
+        if name in self._series_map:
+            return self._series_map[name]
+
+        lowered = name.lower()
+        for alias, series_id in self._series_map.items():
+            if alias.lower() == lowered:
+                return series_id
+
+        return name
