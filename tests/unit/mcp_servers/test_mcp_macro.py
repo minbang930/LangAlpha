@@ -11,10 +11,11 @@ _MOD = "mcp_servers.macro_mcp_server"
 
 
 class SimpleCompat:
-    def __init__(self, data, provider_breakdown, warnings):
+    def __init__(self, data, provider_breakdown, warnings, metadata=None):
         self.data = data
         self.provider_breakdown = provider_breakdown
         self.warnings = warnings
+        self.metadata = metadata or {}
 
 
 def _make_fmp_client() -> AsyncMock:
@@ -65,8 +66,14 @@ def _make_free_client() -> AsyncMock:
     client.get_market_risk_premium = AsyncMock(
         return_value=SimpleCompat(
             data=[{"country": "United States", "totalEquityRiskPremium": 4.33}],
-            provider_breakdown={"equity_risk_premium": "damodaran"},
+            provider_breakdown={"equity_risk_premium": "damodaran-live-xlsx"},
             warnings=[],
+            metadata={
+                "as_of": "2026-01-05",
+                "retrieval_method": "live-xlsx",
+                "stale": False,
+                "fallback_used": False,
+            },
         )
     )
     client.get_earnings_calendar = AsyncMock(
@@ -179,6 +186,10 @@ async def test_get_market_risk_premium_paths():
         free_result = await get_market_risk_premium()
     assert free_result["source"] == "free-compat"
     assert free_result["data"][0]["country"] == "United States"
+    assert free_result["provider_breakdown"]["equity_risk_premium"] == "damodaran-live-xlsx"
+    assert free_result["as_of"] == "2026-01-05"
+    assert free_result["retrieval_method"] == "live-xlsx"
+    assert free_result["stale"] is False
 
 
 @pytest.mark.asyncio

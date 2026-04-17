@@ -50,6 +50,7 @@ def _compat_response(
         "source": "free-compat",
         "provider_breakdown": compat.provider_breakdown,
         "warnings": compat.warnings,
+        **compat.metadata,
     }
 
 

@@ -89,6 +89,20 @@ def _dummy_macro():
     return SimpleNamespace(close=AsyncMock())
 
 
+class _RiskPremiumAdapter:
+    def __init__(self, payload=None, error: Exception | None = None) -> None:
+        self._payload = payload
+        self._error = error
+
+    async def get_market_risk_premium(self):
+        if self._error is not None:
+            raise self._error
+        return self._payload
+
+    async def close(self):
+        return None
+
+
 @pytest.mark.asyncio
 async def test_free_compat_client_prefers_sec_for_aapl_statements():
     yahoo_bundle = _load_json("aapl_yahoo_bundle.json")
@@ -154,19 +168,123 @@ async def test_free_compat_client_technical_indicator_contract():
 
 
 @pytest.mark.asyncio
-async def test_free_compat_macro_client_market_risk_premium_degrades_with_warning():
-    class _BrokenDamodaran:
-        async def get_market_risk_premium(self):
-            raise RuntimeError("blocked")
+async def test_free_compat_macro_client_market_risk_premium_live_payload():
+    client = FreeCompatMacroClient(
+        damodaran_adapter=_RiskPremiumAdapter(
+            {
+                "data": [{"country": "United States", "totalEquityRiskPremium": 4.46}],
+                "provider": "damodaran-live-xlsx",
+                "warnings": [],
+                "metadata": {
+                    "as_of": "2026-01-05",
+                    "retrieval_method": "live-xlsx",
+                    "stale": False,
+                    "fallback_used": False,
+                },
+            }
+        )
+    )
 
-        async def close(self):
-            return None
+    compat = await client.get_market_risk_premium()
 
-    client = FreeCompatMacroClient(damodaran_adapter=_BrokenDamodaran())
+    assert compat.data[0]["country"] == "United States"
+    assert compat.provider_breakdown == {"equity_risk_premium": "damodaran-live-xlsx"}
+    assert compat.metadata["as_of"] == "2026-01-05"
+    assert compat.metadata["stale"] is False
+
+
+@pytest.mark.asyncio
+async def test_free_compat_macro_client_market_risk_premium_snapshot_payload():
+    client = FreeCompatMacroClient(
+        damodaran_adapter=_RiskPremiumAdapter(
+            {
+                "data": [{"country": "Brazil", "totalEquityRiskPremium": 7.26}],
+                "provider": "damodaran-snapshot",
+                "warnings": [
+                    "Damodaran live fetch failed, serving repository snapshot.",
+                ],
+                "metadata": {
+                    "as_of": "2026-01-05",
+                    "retrieval_method": "repo-snapshot",
+                    "stale": True,
+                    "fallback_used": True,
+                },
+            }
+        )
+    )
+
+    compat = await client.get_market_risk_premium()
+
+    assert compat.data[0]["country"] == "Brazil"
+    assert compat.provider_breakdown == {"equity_risk_premium": "damodaran-snapshot"}
+    assert compat.metadata["retrieval_method"] == "repo-snapshot"
+    assert compat.metadata["stale"] is True
+    assert any("repository snapshot" in warning for warning in compat.warnings)
+
+
+@pytest.mark.asyncio
+async def test_free_compat_macro_client_market_risk_premium_last_known_good_payload():
+    client = FreeCompatMacroClient(
+        damodaran_adapter=_RiskPremiumAdapter(
+            {
+                "data": [{"country": "India", "totalEquityRiskPremium": 6.94}],
+                "provider": "last-known-good-cache",
+                "warnings": [
+                    "Damodaran live fetch failed, serving last-known-good cache.",
+                ],
+                "metadata": {
+                    "as_of": "2026-01-05",
+                    "retrieval_method": "last-known-good-cache",
+                    "stale": True,
+                    "fallback_used": True,
+                },
+            }
+        )
+    )
+
+    compat = await client.get_market_risk_premium()
+
+    assert compat.provider_breakdown == {"equity_risk_premium": "last-known-good-cache"}
+    assert compat.metadata["retrieval_method"] == "last-known-good-cache"
+    assert compat.metadata["fallback_used"] is True
+
+
+@pytest.mark.asyncio
+async def test_free_compat_macro_client_market_risk_premium_manual_snapshot_payload():
+    client = FreeCompatMacroClient(
+        damodaran_adapter=_RiskPremiumAdapter(
+            {
+                "data": [{"country": "Australia", "totalEquityRiskPremium": 4.23}],
+                "provider": "manual-snapshot",
+                "warnings": [
+                    "Damodaran live fetch failed, serving manual snapshot override.",
+                ],
+                "metadata": {
+                    "as_of": "2026-01-05",
+                    "retrieval_method": "manual-snapshot",
+                    "stale": True,
+                    "fallback_used": True,
+                },
+            }
+        )
+    )
+
+    compat = await client.get_market_risk_premium()
+
+    assert compat.provider_breakdown == {"equity_risk_premium": "manual-snapshot"}
+    assert compat.metadata["retrieval_method"] == "manual-snapshot"
+    assert any("manual snapshot override" in warning for warning in compat.warnings)
+
+
+@pytest.mark.asyncio
+async def test_free_compat_macro_client_market_risk_premium_all_fail_contract():
+    client = FreeCompatMacroClient(damodaran_adapter=_RiskPremiumAdapter(error=RuntimeError("blocked")))
 
     compat = await client.get_market_risk_premium()
 
     assert compat.data == []
-    assert compat.provider_breakdown == {"equity_risk_premium": "damodaran"}
+    assert compat.provider_breakdown == {"equity_risk_premium": "damodaran-unavailable"}
+    assert compat.metadata["stale"] is True
+    assert compat.metadata["fallback_used"] is True
     assert any("unavailable" in warning for warning in compat.warnings)
     assert any("RuntimeError" in warning for warning in compat.warnings)

@@ -59,7 +59,8 @@ Unsupported or partial fields return `[]` or `null` with warnings instead of har
 - Treasury rates:
   US Treasury XML feed.
 - Market risk premium:
-  Damodaran country risk premium dataset.
+  Damodaran country risk premium dataset with layered fallback:
+  live XLSX, live HTML export, manual snapshot override, repo snapshot, then last-known-good cache.
 - Earnings calendar:
   Yahoo-backed.
 - Economic calendar:
@@ -92,6 +93,8 @@ Unsupported or partial fields return `[]` or `null` with warnings instead of har
   Optional directory for persisted free-compat cache entries.
 - `FREE_COMPAT_USER_AGENT`
   Custom User-Agent for SEC, Treasury, and FRED requests. Recommended for polite upstream access and clearer identification.
+- `FREE_COMPAT_MARKET_RISK_PREMIUM_SNAPSHOT`
+  Optional path to a manual country-risk-premium snapshot JSON file used when live Damodaran fetches fail.
 
 ## Running Without FMP
 
@@ -107,5 +110,14 @@ Unsupported or partial fields return `[]` or `null` with warnings instead of har
 ## Current Partial Areas
 
 - DCF outputs remain intentionally unimplemented in free-compat mode.
-- Economic calendar is best-effort only.
+- Economic calendar is best-effort only, currently using official US release schedules from BEA and BLS.
 - Some executive, float, and insider fields can be partial depending on source quality.
+
+## Market Risk Premium Snapshot
+
+- Canonical snapshot path:
+  `data/market_risk_premium/damodaran_country_risk_premium.json`
+- Refresh command:
+  `python scripts/update_market_risk_premium_snapshot.py`
+- Snapshot responses surface freshness metadata including:
+  `as_of`, `retrieved_at`, `retrieval_method`, `stale`, and `fallback_used`

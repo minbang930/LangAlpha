@@ -7,7 +7,11 @@ from pathlib import Path
 import pytest
 import httpx
 
-from src.data_client.free_compat.damodaran_adapter import parse_country_risk_premium_csv
+from src.data_client.free_compat.damodaran_adapter import (
+    _xlsx_quality_is_poor,
+    parse_country_risk_premium_csv,
+    parse_country_risk_premium_html,
+)
 from src.data_client.free_compat.fred_adapter import FREDAdapter, parse_fred_series_csv, parse_fred_series_observations
 from src.data_client.free_compat.sec_adapter import (
     SECAdapter,
@@ -129,6 +133,64 @@ def test_parse_country_risk_premium_csv():
     assert rows[0]["country"] == "Brazil"
     assert rows[-1]["country"] == "United States"
     assert rows[-1]["totalEquityRiskPremium"] == 4.33
+
+
+def test_parse_country_risk_premium_html_extracts_values_and_as_of():
+    html = """
+    <html>
+      <body>
+        <p><em>Last updated: January 5, 2026</em></p>
+        <table><tr><td>ignore</td></tr></table>
+        <table>
+          <tr>
+            <td>Country</td>
+            <td>Moody's rating</td>
+            <td>Adj. Default Spread</td>
+            <td>Country Risk Premium</td>
+            <td>Equity Risk Premium</td>
+            <td>Corporate Tax Rate</td>
+            <td>Sovereign CDS</td>
+            <td>ERP based on sovereign CDSS</td>
+          </tr>
+          <tr>
+            <td>Brazil</td>
+            <td>Ba1</td>
+            <td>2.13%</td>
+            <td>3.24%</td>
+            <td>7.47%</td>
+            <td>34.00%</td>
+            <td>2.21%</td>
+            <td>7.59%</td>
+          </tr>
+        </table>
+      </body>
+    </html>
+    """
+
+    rows, as_of = parse_country_risk_premium_html(html)
+
+    assert as_of == "2026-01-05"
+    assert rows == [
+        {
+            "country": "Brazil",
+            "rating": "Ba1",
+            "defaultSpread": 2.13,
+            "countryRiskPremium": 3.24,
+            "totalEquityRiskPremium": 7.47,
+            "taxRate": 34.0,
+            "sovereignCds": 2.21,
+            "cdsTotalEquityRiskPremium": 7.59,
+        }
+    ]
+
+
+def test_xlsx_quality_gate_rejects_malformed_rows():
+    assert _xlsx_quality_is_poor(
+        [
+            {"country": "Brazil", "region": "Central and South America", "rating": "Ba1"},
+            {"country": "Algeria", "region": "67", "rating": "0.1134273794076581"},
+        ]
+    )
 
 
 @pytest.mark.asyncio

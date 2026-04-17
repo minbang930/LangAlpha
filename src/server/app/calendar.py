@@ -9,6 +9,7 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException, Query
 
 from src.data_client.fmp.fmp_client import FMPClient
+from src.data_client.free_compat import get_free_compat_macro_client
 from src.server.models.calendar import (
     EarningsCalendarResponse,
     EarningsEvent,
@@ -53,8 +54,19 @@ async def get_economic_calendar(
     try:
         fmp_client = FMPClient()
     except (ValueError, ImportError):
-        # FMP unavailable — no fallback for economic calendar
-        return EconomicCalendarResponse(data=[], count=0)
+        compat_client = await get_free_compat_macro_client()
+        compat = await compat_client.get_economic_calendar(
+            from_date=from_date,
+            to_date=to_date,
+        )
+        events = [EconomicEvent(**item) for item in compat.data]
+        return EconomicCalendarResponse(
+            data=events,
+            count=len(events),
+            source="free-compat",
+            provider_breakdown=compat.provider_breakdown,
+            warnings=compat.warnings,
+        )
 
     try:
         try:

@@ -25,6 +25,15 @@ class EconomicCalendarResponse(BaseModel):
 
     data: list[EconomicEvent] = Field(default_factory=list, description="Economic events")
     count: int = Field(0, description="Number of events returned")
+    source: Optional[str] = Field(None, description="Underlying provider path")
+    provider_breakdown: dict[str, str] = Field(
+        default_factory=dict,
+        description="Best-effort provider breakdown for free-compat responses",
+    )
+    warnings: list[str] = Field(
+        default_factory=list,
+        description="Warnings describing partial or fallback behavior",
+    )
 
 
 class EarningsEvent(BaseModel):

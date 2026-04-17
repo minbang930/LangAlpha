@@ -33,6 +33,10 @@ FREE_COMPAT_USER_AGENT: str = os.getenv(
     "FREE_COMPAT_USER_AGENT",
     "LangAlpha free-compat support@example.com",
 )
+FREE_COMPAT_MARKET_RISK_PREMIUM_SNAPSHOT: str = os.getenv(
+    "FREE_COMPAT_MARKET_RISK_PREMIUM_SNAPSHOT",
+    "",
+)
 
 # Public base URL of this server (used in agent-generated URLs like preview links)
 SERVER_BASE_URL: str = os.getenv("SERVER_BASE_URL", "http://localhost:8000")
