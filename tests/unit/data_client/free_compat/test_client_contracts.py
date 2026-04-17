@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from src.data_client.free_compat.client import FreeCompatClient
+from src.data_client.free_compat.macro_client import FreeCompatMacroClient
 from src.data_client.free_compat.sec_adapter import normalize_companyfacts_statements
 
 
@@ -150,3 +151,22 @@ async def test_free_compat_client_technical_indicator_contract():
     assert compat.provider_breakdown == {"ohlcv": "yfinance", "indicator": "local-compute"}
     assert compat.data[0]["ema"] is not None
     assert {"date", "open", "high", "low", "close", "volume", "ema"} <= set(compat.data[0].keys())
+
+
+@pytest.mark.asyncio
+async def test_free_compat_macro_client_market_risk_premium_degrades_with_warning():
+    class _BrokenDamodaran:
+        async def get_market_risk_premium(self):
+            raise RuntimeError("blocked")
+
+        async def close(self):
+            return None
+
+    client = FreeCompatMacroClient(damodaran_adapter=_BrokenDamodaran())
+
+    compat = await client.get_market_risk_premium()
+
+    assert compat.data == []
+    assert compat.provider_breakdown == {"equity_risk_premium": "damodaran"}
+    assert any("unavailable" in warning for warning in compat.warnings)
+    assert any("RuntimeError" in warning for warning in compat.warnings)

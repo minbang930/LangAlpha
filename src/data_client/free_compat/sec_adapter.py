@@ -15,8 +15,34 @@ from .cache import AsyncTTLCache
 _SEC_BASE_URL = "https://data.sec.gov"
 _DEFAULT_USER_AGENT = os.getenv(
     "FREE_COMPAT_USER_AGENT",
-    "LangAlpha free-compat support@example.com",
+    "LangAlpha FreeCompat support@langalpha.dev",
 )
+
+_SEGMENT_REVENUE_CONCEPTS = {
+    "revenuefromcontractwithcustomerexcludingassessedtax",
+    "salesrevenuenet",
+    "revenues",
+}
+_SEGMENT_AXIS_PRIORITY = {
+    "product": ("productorserviceaxis",),
+    "geography": (
+        "statementbusinesssegmentsaxis",
+        "statementgeographicalaxis",
+        "geographicalaxis",
+    ),
+}
+_SEGMENT_LABEL_OVERRIDES = {
+    "IPhone": "iPhone",
+    "IPad": "iPad",
+    "Service": "Services",
+    "Product": "Products",
+    "WearablesHomeandAccessories": "Wearables, Home and Accessories",
+    "GreaterChina": "Greater China",
+    "RestOfAsiaPacific": "Rest of Asia Pacific",
+    "US": "United States",
+    "CN": "China",
+    "OtherCountries": "Other Countries",
+}
 
 _INCOME_CONCEPTS: dict[str, tuple[str, ...]] = {
     "revenue": (
@@ -275,6 +301,155 @@ def parse_revenue_by_segment_markdown(
     return output
 
 
+def parse_revenue_by_segment_inline_xbrl(
+    document: str,
+    segment_type: str = "product",
+) -> list[dict[str, Any]]:
+    """Extract revenue-by-segment rows from a filing's inline XBRL contexts/facts."""
+
+    context_index = _build_segment_context_index(document, segment_type=segment_type)
+    if not context_index:
+        return []
+
+    grouped: dict[str, dict[str, float]] = defaultdict(dict)
+    seen_contexts: set[tuple[str, str]] = set()
+
+    for match in re.finditer(
+        r"<ix:nonfraction\b([^>]*)>(.*?)</ix:nonfraction>",
+        document,
+        flags=re.IGNORECASE | re.DOTALL,
+    ):
+        attributes, raw_value = match.groups()
+        context_ref = _extract_attribute(attributes, "contextRef")
+        if not context_ref:
+            continue
+
+        concept_name = _extract_attribute(attributes, "name")
+        if not concept_name:
+            continue
+        concept = concept_name.split(":", 1)[-1].lower()
+        if concept not in _SEGMENT_REVENUE_CONCEPTS or context_ref not in context_index:
+            continue
+
+        dedupe_key = (context_ref, concept)
+        if dedupe_key in seen_contexts:
+            continue
+
+        numeric_value = _parse_inline_numeric_value(attributes, raw_value)
+        if numeric_value is None:
+            continue
+
+        period_label, segment_label = context_index[context_ref]
+        grouped[period_label][segment_label] = round(numeric_value, 2)
+        seen_contexts.add(dedupe_key)
+
+    output = [{period: values} for period, values in grouped.items() if values]
+    if segment_type.lower() == "product":
+        for row in output:
+            values = next(iter(row.values()))
+            if "Products" in values and any(
+                label not in {"Products", "Services"} for label in values
+            ):
+                values.pop("Products", None)
+    output.sort(key=lambda row: next(iter(row.keys())), reverse=True)
+    return output
+
+
+def _build_segment_context_index(
+    document: str,
+    *,
+    segment_type: str,
+) -> dict[str, tuple[str, str]]:
+    segment_index: dict[str, tuple[str, str]] = {}
+
+    for match in re.finditer(
+        r"<xbrli:context id=\"([^\"]+)\">(.*?)</xbrli:context>",
+        document,
+        flags=re.IGNORECASE | re.DOTALL,
+    ):
+        context_id, body = match.groups()
+        explicit_members = re.findall(
+            r"<xbrldi:explicitMember[^>]*dimension=\"([^\"]+)\"[^>]*>([^<]+)</xbrldi:explicitMember>",
+            body,
+            flags=re.IGNORECASE,
+        )
+        member = _select_segment_member(explicit_members, segment_type=segment_type)
+        if not member:
+            continue
+
+        date_match = re.search(
+            r"<xbrli:(?:endDate|instant)>([^<]+)</xbrli:(?:endDate|instant)>",
+            body,
+            flags=re.IGNORECASE,
+        )
+        if not date_match:
+            continue
+
+        segment_index[context_id] = (
+            date_match.group(1)[:10],
+            _humanize_segment_label(member),
+        )
+
+    return segment_index
+
+
+def _select_segment_member(
+    explicit_members: list[tuple[str, str]],
+    *,
+    segment_type: str,
+) -> str | None:
+    priorities = _SEGMENT_AXIS_PRIORITY.get(segment_type.lower(), ())
+    for axis_name in priorities:
+        for dimension, member in explicit_members:
+            if axis_name in dimension.lower():
+                return member
+    return None
+
+
+def _extract_attribute(attributes: str, name: str) -> str | None:
+    match = re.search(rf"{name}=\"([^\"]+)\"", attributes, flags=re.IGNORECASE)
+    return match.group(1) if match else None
+
+
+def _parse_inline_numeric_value(attributes: str, raw_value: str) -> float | None:
+    cleaned_text = re.sub(r"<[^>]+>", "", raw_value).strip()
+    numeric_text = re.sub(r"[^0-9.\-]", "", cleaned_text)
+    if numeric_text in {"", "-", ".", "-."}:
+        return None
+
+    try:
+        value = float(numeric_text)
+    except ValueError:
+        return None
+
+    scale = _extract_attribute(attributes, "scale")
+    if scale is not None:
+        try:
+            value *= 10 ** int(scale)
+        except ValueError:
+            pass
+
+    sign = _extract_attribute(attributes, "sign")
+    if sign == "-" and value > 0:
+        value = -value
+
+    return value
+
+
+def _humanize_segment_label(member: str) -> str:
+    raw = member.split(":", 1)[-1]
+    for suffix in ("Member", "Segment"):
+        if raw.endswith(suffix):
+            raw = raw[: -len(suffix)]
+
+    override = _SEGMENT_LABEL_OVERRIDES.get(raw)
+    if override:
+        return override
+
+    humanized = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", raw)
+    return re.sub(r"\s+", " ", humanized).strip()
+
+
 class SECAdapter:
     """Minimal SEC adapter for companyfacts statements and segment parsing."""
 
@@ -313,11 +488,81 @@ class SECAdapter:
         self,
         symbol: str,
         segment_type: str = "product",
+        filing_type: str = "10-K",
     ) -> list[dict[str, Any]]:
-        markdown = await self._load_filing_markdown(symbol)
-        if not markdown:
-            return []
-        return parse_revenue_by_segment_markdown(markdown, segment_type=segment_type)
+        result = await self.get_revenue_by_segment_result(
+            symbol,
+            segment_type=segment_type,
+            filing_type=filing_type,
+        )
+        return result["data"]
+
+    async def get_revenue_by_segment_result(
+        self,
+        symbol: str,
+        segment_type: str = "product",
+        filing_type: str = "10-K",
+    ) -> dict[str, Any]:
+        warnings: list[str] = []
+
+        try:
+            document = await self._load_filing_document(symbol, filing_type=filing_type)
+        except httpx.HTTPError as exc:
+            document = None
+            warnings.append(
+                f"SEC {filing_type} filing fetch failed for {symbol.upper()}: {exc.__class__.__name__}."
+            )
+        if not document:
+            warnings.append(
+                f"SEC {filing_type} filing content was unavailable for {symbol.upper()}."
+            )
+        else:
+            rows = parse_revenue_by_segment_inline_xbrl(document, segment_type=segment_type)
+            if rows:
+                return {
+                    "data": rows,
+                    "provider": "sec-inline-xbrl",
+                    "warnings": warnings,
+                }
+
+            markdown_rows = parse_revenue_by_segment_markdown(
+                document,
+                segment_type=segment_type,
+            )
+            if markdown_rows:
+                warnings.append(
+                    f"Inline XBRL facts did not expose {segment_type} segment revenue cleanly for {symbol.upper()}; fell back to filing-markdown parsing."
+                )
+                return {
+                    "data": markdown_rows,
+                    "provider": "sec-filing-markdown",
+                    "warnings": warnings,
+                }
+
+            warnings.append(
+                f"SEC {filing_type} filing did not contain parseable {segment_type} segment revenue for {symbol.upper()}."
+            )
+
+        markdown = await self._load_filing_markdown_tool(symbol, filing_type=filing_type)
+        if markdown:
+            markdown_rows = parse_revenue_by_segment_markdown(
+                markdown,
+                segment_type=segment_type,
+            )
+            if markdown_rows:
+                warnings.append(
+                    f"Used legacy SEC tool markdown fallback for {symbol.upper()} {filing_type} {segment_type} segments."
+                )
+                return {
+                    "data": markdown_rows,
+                    "provider": "sec-tool-markdown",
+                    "warnings": warnings,
+                }
+
+        warnings.append(
+            f"No free-compat {segment_type} segment data could be derived for {symbol.upper()} from SEC {filing_type} filings."
+        )
+        return {"data": [], "provider": None, "warnings": warnings}
 
     async def close(self) -> None:
         if self._http_client is not None and self._owns_client and not self._http_client.is_closed:
@@ -334,17 +579,69 @@ class SECAdapter:
                 return None
             response = await client.get(
                 f"{_SEC_BASE_URL}/api/xbrl/companyfacts/CIK{cik}.json",
-                headers={"User-Agent": self._user_agent},
+                headers=self._build_headers(host="data.sec.gov"),
             )
             response.raise_for_status()
             return response.json()
 
         return await self._cache.get_or_set(f"sec-companyfacts:{symbol.upper()}", _fetch)
 
-    async def _load_filing_markdown(self, symbol: str) -> str | None:
+    async def _load_submissions(self, cik: str) -> dict[str, Any] | None:
+        async def _fetch() -> dict[str, Any] | None:
+            client = await self._get_client()
+            response = await client.get(
+                f"{_SEC_BASE_URL}/submissions/CIK{cik}.json",
+                headers=self._build_headers(host="data.sec.gov"),
+            )
+            response.raise_for_status()
+            return response.json()
+
+        return await self._cache.get_or_set(f"sec-submissions:{cik}", _fetch)
+
+    async def _load_filing_document(
+        self,
+        symbol: str,
+        *,
+        filing_type: str = "10-K",
+    ) -> str | None:
         if self._filing_loader is not None:
             return await self._filing_loader(symbol)
 
+        async def _fetch() -> str | None:
+            client = await self._get_client()
+            cik = await self._lookup_cik(symbol)
+            if not cik:
+                return None
+            submissions = await self._load_submissions(cik)
+            recent = submissions.get("filings", {}).get("recent", {}) if submissions else {}
+            forms = recent.get("form") or []
+            accessions = recent.get("accessionNumber") or []
+            primary_documents = recent.get("primaryDocument") or []
+
+            for index, form in enumerate(forms):
+                if str(form).upper() != filing_type.upper():
+                    continue
+                accession = str(accessions[index])
+                primary_document = str(primary_documents[index])
+                accession_compact = accession.replace("-", "")
+                response = await client.get(
+                    f"https://www.sec.gov/Archives/edgar/data/{int(cik)}/{accession_compact}/{primary_document}",
+                    headers=self._build_headers(host="www.sec.gov", accept="text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"),
+                )
+                response.raise_for_status()
+                return response.text
+
+            return None
+
+        cache_key = f"sec-filing-document:{symbol.upper()}:{filing_type.upper()}"
+        return await self._cache.get_or_set(cache_key, _fetch)
+
+    async def _load_filing_markdown_tool(
+        self,
+        symbol: str,
+        *,
+        filing_type: str = "10-K",
+    ) -> str | None:
         async def _fetch() -> str | None:
             try:
                 from src.tools.sec.tool import get_sec_filing_async
@@ -353,14 +650,15 @@ class SECAdapter:
 
             content, _artifact = await get_sec_filing_async(
                 symbol=symbol,
-                filing_type="10-K",
+                filing_type=filing_type,
                 include_financials=False,
                 include_earnings_call=False,
                 output_format="markdown",
             )
             return content if isinstance(content, str) else None
 
-        return await self._cache.get_or_set(f"sec-filing:{symbol.upper()}", _fetch)
+        cache_key = f"sec-filing-markdown:{symbol.upper()}:{filing_type.upper()}"
+        return await self._cache.get_or_set(cache_key, _fetch)
 
     async def _lookup_cik(self, symbol: str) -> str | None:
         cache_key = f"sec-cik:{symbol.upper()}"
@@ -371,7 +669,7 @@ class SECAdapter:
         client = await self._get_client()
         response = await client.get(
             "https://www.sec.gov/files/company_tickers.json",
-            headers={"User-Agent": self._user_agent},
+            headers=self._build_headers(host="www.sec.gov"),
         )
         response.raise_for_status()
         payload = response.json()
@@ -388,3 +686,16 @@ class SECAdapter:
         if self._http_client is None or self._http_client.is_closed:
             self._http_client = httpx.AsyncClient(timeout=30.0, follow_redirects=True)
         return self._http_client
+
+    def _build_headers(
+        self,
+        *,
+        host: str,
+        accept: str = "application/json, text/plain, */*",
+    ) -> dict[str, str]:
+        return {
+            "User-Agent": self._user_agent,
+            "Accept": accept,
+            "Accept-Encoding": "gzip, deflate",
+            "Host": host,
+        }

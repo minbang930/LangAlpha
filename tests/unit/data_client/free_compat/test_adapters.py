@@ -1,15 +1,18 @@
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 
 import pytest
+import httpx
 
 from src.data_client.free_compat.damodaran_adapter import parse_country_risk_premium_csv
 from src.data_client.free_compat.fred_adapter import FREDAdapter, parse_fred_series_csv, parse_fred_series_observations
 from src.data_client.free_compat.sec_adapter import (
     SECAdapter,
     normalize_companyfacts_statements,
+    parse_revenue_by_segment_inline_xbrl,
     parse_revenue_by_segment_markdown,
 )
 from src.data_client.free_compat.treasury_adapter import TreasuryAdapter, parse_treasury_rates_xml
@@ -41,6 +44,48 @@ def test_parse_revenue_by_segment_markdown_scales_millions():
 
     assert rows[0]["2024"]["iPhone"] == 201183000000.0
     assert rows[0]["2024"]["Services"] == 96169000000.0
+
+
+def test_parse_revenue_by_segment_inline_xbrl_scales_and_humanizes_members():
+    html = """
+    <xbrli:context id="c1">
+      <xbrli:entity>
+        <xbrli:identifier scheme="http://www.sec.gov/CIK">0000320193</xbrli:identifier>
+        <xbrli:segment>
+          <xbrldi:explicitMember dimension="srt:ProductOrServiceAxis">aapl:IPhoneMember</xbrldi:explicitMember>
+        </xbrli:segment>
+      </xbrli:entity>
+      <xbrli:period>
+        <xbrli:startDate>2024-09-29</xbrli:startDate>
+        <xbrli:endDate>2025-09-27</xbrli:endDate>
+      </xbrli:period>
+    </xbrli:context>
+    <xbrli:context id="c2">
+      <xbrli:entity>
+        <xbrli:identifier scheme="http://www.sec.gov/CIK">0000320193</xbrli:identifier>
+        <xbrli:segment>
+          <xbrldi:explicitMember dimension="srt:ProductOrServiceAxis">us-gaap:ServiceMember</xbrldi:explicitMember>
+        </xbrli:segment>
+      </xbrli:entity>
+      <xbrli:period>
+        <xbrli:startDate>2024-09-29</xbrli:startDate>
+        <xbrli:endDate>2025-09-27</xbrli:endDate>
+      </xbrli:period>
+    </xbrli:context>
+    <ix:nonFraction contextRef="c1" name="us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax" scale="6">201,183</ix:nonFraction>
+    <ix:nonFraction contextRef="c2" name="us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax" scale="6">96,169</ix:nonFraction>
+    """
+
+    rows = parse_revenue_by_segment_inline_xbrl(html, segment_type="product")
+
+    assert rows == [
+        {
+            "2025-09-27": {
+                "iPhone": 201183000000.0,
+                "Services": 96169000000.0,
+            }
+        }
+    ]
 
 
 def test_parse_fred_series_observations():
@@ -114,6 +159,50 @@ async def test_sec_lookup_cik_uses_sec_www_tickers_url():
 
     assert cik == "0000320193"
     assert client.requested_urls[0][0] == "https://www.sec.gov/files/company_tickers.json"
+
+
+@pytest.mark.asyncio
+async def test_sec_get_revenue_by_segment_prefers_inline_xbrl():
+    html = """
+    <xbrli:context id="c1">
+      <xbrli:entity>
+        <xbrli:identifier scheme="http://www.sec.gov/CIK">0000320193</xbrli:identifier>
+        <xbrli:segment>
+          <xbrldi:explicitMember dimension="us-gaap:StatementBusinessSegmentsAxis">aapl:AmericasSegmentMember</xbrldi:explicitMember>
+        </xbrli:segment>
+      </xbrli:entity>
+      <xbrli:period>
+        <xbrli:startDate>2024-09-29</xbrli:startDate>
+        <xbrli:endDate>2025-09-27</xbrli:endDate>
+      </xbrli:period>
+    </xbrli:context>
+    <ix:nonFraction contextRef="c1" name="us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax" scale="6">167,045</ix:nonFraction>
+    """
+
+    adapter = SECAdapter(filing_loader=lambda _symbol: asyncio.sleep(0, result=html))
+
+    result = await adapter.get_revenue_by_segment_result("AAPL", segment_type="geography")
+
+    assert result["provider"] == "sec-inline-xbrl"
+    assert result["warnings"] == []
+    assert result["data"] == [{"2025-09-27": {"Americas": 167045000000.0}}]
+
+
+@pytest.mark.asyncio
+async def test_sec_get_revenue_by_segment_returns_warning_on_http_error():
+    async def _raiser(_symbol: str) -> str | None:
+        request = httpx.Request("GET", "https://www.sec.gov/files/company_tickers.json")
+        response = httpx.Response(403, request=request)
+        raise httpx.HTTPStatusError("forbidden", request=request, response=response)
+
+    adapter = SECAdapter(filing_loader=_raiser)
+
+    result = await adapter.get_revenue_by_segment_result("AAPL", segment_type="product")
+
+    assert result["data"] == []
+    assert result["provider"] is None
+    assert any("HTTPStatusError" in warning for warning in result["warnings"])
+    assert any("content was unavailable" in warning for warning in result["warnings"])
 
 
 @pytest.mark.asyncio

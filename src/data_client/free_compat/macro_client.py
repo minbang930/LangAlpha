@@ -63,10 +63,17 @@ class FreeCompatMacroClient:
         )
 
     async def get_market_risk_premium(self) -> CompatResult:
-        data = await self._damodaran.get_market_risk_premium()
-        warnings = [] if data else [
-            "Damodaran country risk premium data was unavailable in free-compat mode."
-        ]
+        try:
+            data = await self._damodaran.get_market_risk_premium()
+            warnings = [] if data else [
+                "Damodaran country risk premium data was unavailable in free-compat mode."
+            ]
+        except Exception as exc:  # noqa: BLE001
+            data = []
+            warnings = [
+                "Damodaran country risk premium data was unavailable in free-compat mode.",
+                f"Damodaran live fetch failed: {exc.__class__.__name__}.",
+            ]
         return CompatResult(
             data=data,
             provider_breakdown={"equity_risk_premium": "damodaran"},

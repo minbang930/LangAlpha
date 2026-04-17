@@ -271,6 +271,7 @@ class FreeCompatFinancialSource:
         self._yahoo = yahoo_source or YFinanceFinancialSource()
         self._sec = sec_adapter or SECAdapter()
         self.yahoo = yahoo_gateway or YahooCompatGateway()
+        self._last_segment_warnings: list[str] = []
 
     async def get_company_profile(self, symbol: str) -> list[dict[str, Any]]:
         return await self._yahoo.get_company_profile(symbol)
@@ -310,8 +311,55 @@ class FreeCompatFinancialSource:
 
     async def get_revenue_by_segment(
         self, symbol: str, segment_type: str = "product", **kwargs: Any
-    ) -> list[dict[str, Any]]:
-        return await self._sec.get_revenue_by_segment(symbol, segment_type=segment_type)
+    ) -> list[dict[str, Any]] | dict[str, Any]:
+        include_metadata = bool(kwargs.get("include_metadata"))
+        period = str(kwargs.get("period", "annual")).lower()
+        filing_types = ("10-Q", "10-K") if period.startswith("q") else ("10-K", "10-Q")
+
+        latest_result: dict[str, Any] = {
+            "data": [],
+            "provider": None,
+            "warnings": [
+                f"No free-compat {segment_type} segment data could be derived for {symbol.upper()}.",
+            ],
+        }
+
+        for filing_type in filing_types:
+            latest_result = await self._sec.get_revenue_by_segment_result(
+                symbol,
+                segment_type=segment_type,
+                filing_type=filing_type,
+            )
+            if latest_result["data"]:
+                self._last_segment_warnings = list(latest_result["warnings"])
+                if include_metadata:
+                    return {
+                        "symbol": symbol,
+                        "data_type": "revenue_by_segment",
+                        "segment_type": segment_type,
+                        "period": period,
+                        "source": "free-compat",
+                        "provider_breakdown": {"segments": latest_result["provider"]},
+                        "warnings": latest_result["warnings"],
+                        "count": len(latest_result["data"]),
+                        "data": latest_result["data"],
+                    }
+                return latest_result["data"]
+
+        self._last_segment_warnings = list(latest_result["warnings"])
+        if include_metadata:
+            return {
+                "symbol": symbol,
+                "data_type": "revenue_by_segment",
+                "segment_type": segment_type,
+                "period": period,
+                "source": "free-compat",
+                "provider_breakdown": {"segments": latest_result["provider"]},
+                "warnings": latest_result["warnings"],
+                "count": 0,
+                "data": [],
+            }
+        return []
 
     async def get_sector_performance(self) -> list[dict[str, Any]]:
         return await self._yahoo.get_sector_performance()
