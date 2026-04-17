@@ -17,19 +17,21 @@ Tools:
 
 from __future__ import annotations
 
+import os
 from contextlib import asynccontextmanager
 from typing import Any, Literal, Optional
 
 from mcp.server.fastmcp import FastMCP
 
-from data_client.fmp import get_fmp_client, close_fmp_client
-from data_client.ginlix_data import (
+from src.data_client.fmp import close_fmp_client, get_fmp_client
+from src.data_client.ginlix_data import (
     DAILY_INTERVALS,
     close_ginlix_mcp_client,
     get_ginlix_mcp_client,
 )
-from data_client.market_data_provider import is_us_symbol
-from data_client.normalize import normalize_bars
+from src.data_client.market_data_provider import is_us_symbol
+from src.data_client.normalize import normalize_bars
+from src.data_client.yfinance.data_source import YFinanceDataSource
 
 
 # ---------------------------------------------------------------------------
@@ -37,6 +39,7 @@ from data_client.normalize import normalize_bars
 # ---------------------------------------------------------------------------
 
 _ginlix = get_ginlix_mcp_client()
+_yf_market = YFinanceDataSource()
 
 _INTRADAY_INTERVALS_STOCK = {"1min", "5min", "15min", "30min", "1hour", "4hour"}
 _INTRADAY_INTERVALS_ASSET = {"1min", "5min", "1hour"}
@@ -48,6 +51,7 @@ async def _lifespan(app):
         yield
     finally:
         await close_ginlix_mcp_client()
+        await _yf_market.close()
         await close_fmp_client()
 
 
@@ -60,6 +64,10 @@ _MISSING_DATES_ERROR = {
     "error": "start_date and end_date are required for intraday intervals. "
     "Use YYYY-MM-DD or YYYY-MM-DD HH:MM format.",
 }
+
+
+def _fmp_available() -> bool:
+    return bool(os.getenv("FMP_API_KEY"))
 
 
 def _ginlix_result_to_response(
@@ -83,6 +91,26 @@ def _ginlix_result_to_response(
         "count": len(result),
         "rows": result,
         "source": "ginlix-data",
+    }
+
+
+def _free_compat_price_response(
+    rows: list[dict] | None,
+    symbol: str,
+    interval: str,
+    **extra: Any,
+) -> dict:
+    intraday = interval.lower() not in DAILY_INTERVALS
+    normalized = normalize_bars(rows or [], symbol, intraday=intraday)
+    return {
+        **extra,
+        "symbol": symbol,
+        "interval": interval,
+        "count": len(normalized),
+        "rows": normalized,
+        "source": "free-compat",
+        "provider_breakdown": {"ohlcv": "yfinance"},
+        "warnings": [],
     }
 
 
@@ -140,6 +168,27 @@ async def get_stock_data(
     ginlix_resp = _ginlix_result_to_response(ginlix_result, symbol, interval_lower)
     if ginlix_resp is not None:
         return ginlix_resp
+
+    if not _fmp_available():
+        try:
+            if interval_lower in DAILY_INTERVALS:
+                rows = await _yf_market.get_daily(
+                    symbol, from_date=start_date, to_date=end_date
+                )
+            else:
+                if interval_lower not in _INTRADAY_INTERVALS_STOCK:
+                    return {
+                        "error": "Unsupported interval for stock",
+                        "supported": sorted(DAILY_INTERVALS | _INTRADAY_INTERVALS_STOCK),
+                    }
+                if not start_date or not end_date:
+                    return _MISSING_DATES_ERROR
+                rows = await _yf_market.get_intraday(
+                    symbol, interval=interval_lower, from_date=start_date, to_date=end_date
+                )
+            return _free_compat_price_response(rows, symbol, interval_lower)
+        except Exception as e:  # noqa: BLE001
+            return {"error": f"Free-compat stock fallback failed: {e}"}
 
     # Fall back to FMP
     try:
@@ -234,6 +283,40 @@ async def get_asset_data(
         ginlix_resp = _ginlix_result_to_response(ginlix_result, symbol, interval_lower, asset_type=at)
         if ginlix_resp is not None:
             return ginlix_resp
+
+        if not _fmp_available():
+            try:
+                if interval_lower in DAILY_INTERVALS:
+                    rows = await _yf_market.get_daily(
+                        symbol, from_date=from_date, to_date=to_date
+                    )
+                else:
+                    if interval_lower not in _INTRADAY_INTERVALS_STOCK:
+                        return {
+                            "error": "Unsupported interval for stock",
+                            "supported": sorted(DAILY_INTERVALS | _INTRADAY_INTERVALS_STOCK),
+                        }
+                    if not from_date or not to_date:
+                        return _MISSING_DATES_ERROR
+                    rows = await _yf_market.get_intraday(
+                        symbol, interval=interval_lower, from_date=from_date, to_date=to_date
+                    )
+                return _free_compat_price_response(
+                    rows, symbol, interval_lower, asset_type=at
+                )
+            except Exception as e:  # noqa: BLE001
+                return {"error": f"Free-compat stock fallback failed: {e}"}
+
+    if not _fmp_available():
+        return {
+            "error": (
+                f"Free-compat fallback is currently limited to stock OHLCV. "
+                f"{asset_type} data still requires FMP for reliable coverage."
+            ),
+            "warnings": [
+                f"No reliable free-compat fallback is configured for asset_type='{at}'.",
+            ],
+        }
 
     # FMP path (all asset types, stock fallback)
     try:

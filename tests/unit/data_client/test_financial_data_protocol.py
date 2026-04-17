@@ -370,8 +370,8 @@ class TestGetFinancialDataProviderFactory:
         self._reset_singleton()
 
     @pytest.mark.asyncio
-    async def test_yfinance_fallback(self):
-        """When FMP unavailable but yfinance importable, uses YFinanceFinancialSource."""
+    async def test_free_compat_fallback(self):
+        """When FMP unavailable but yfinance importable, uses FreeCompatFinancialSource."""
         self._reset_singleton()
 
         with (
@@ -379,15 +379,15 @@ class TestGetFinancialDataProviderFactory:
             patch("src.data_client.registry._yfinance_available", return_value=True),
             patch("src.data_client.registry._ginlix_data_available", return_value=False),
             patch(
-                "src.data_client.yfinance.financial_source.YFinanceFinancialSource"
-            ) as MockYF,
+                "src.data_client.free_compat.financial_source.FreeCompatFinancialSource"
+            ) as MockCompat,
         ):
             from src.data_client import get_financial_data_provider
 
             provider = await get_financial_data_provider()
 
         assert provider.financial is not None
-        MockYF.assert_called_once()
+        MockCompat.assert_called_once()
         self._reset_singleton()
 
     @pytest.mark.asyncio

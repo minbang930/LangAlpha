@@ -245,11 +245,11 @@ async def get_financial_data_provider() -> FinancialDataProvider:
                 "financial_data.source.registered | name=fmp (FinancialDataSource)"
             )
         elif _yfinance_available():
-            from .yfinance.financial_source import YFinanceFinancialSource
+            from .free_compat.financial_source import FreeCompatFinancialSource
 
-            financial = YFinanceFinancialSource()
+            financial = FreeCompatFinancialSource()
             logger.debug(
-                "financial_data.source.registered | name=yfinance (FinancialDataSource)"
+                "financial_data.source.registered | name=free-compat (FinancialDataSource)"
             )
 
         if _ginlix_data_available():

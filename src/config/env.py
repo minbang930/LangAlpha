@@ -26,6 +26,14 @@ GINLIX_DATA_WS_URL: str = os.getenv("GINLIX_DATA_WS_URL", "") or (
 )
 GINLIX_DATA_ENABLED: bool = bool(GINLIX_DATA_URL)
 
+# Free-compatible macro / SEC adapters
+FRED_API_KEY: str = os.getenv("FRED_API_KEY", "")
+FREE_COMPAT_CACHE_DIR: str = os.getenv("FREE_COMPAT_CACHE_DIR", "")
+FREE_COMPAT_USER_AGENT: str = os.getenv(
+    "FREE_COMPAT_USER_AGENT",
+    "LangAlpha free-compat support@example.com",
+)
+
 # Public base URL of this server (used in agent-generated URLs like preview links)
 SERVER_BASE_URL: str = os.getenv("SERVER_BASE_URL", "http://localhost:8000")
 

@@ -1,0 +1,91 @@
+{
+  "quote": {
+    "symbol": "AAPL",
+    "price": 210.0,
+    "beta": 1.24,
+    "dividendYield": 0.0044,
+    "payoutRatio": 0.15,
+    "sharesOutstanding": 15200000000
+  },
+  "income_statement": [
+    {
+      "date": "2024-09-28",
+      "revenue": 391035000000,
+      "grossProfit": 180683000000,
+      "operatingIncome": 123216000000,
+      "netIncome": 93736000000,
+      "weightedAverageShsOutDil": 15408000000,
+      "epsdiluted": 6.08
+    },
+    {
+      "date": "2023-09-30",
+      "revenue": 383285000000,
+      "grossProfit": 169148000000,
+      "operatingIncome": 114301000000,
+      "netIncome": 96995000000,
+      "weightedAverageShsOutDil": 15812500000,
+      "epsdiluted": 6.13
+    }
+  ],
+  "balance_sheet": [
+    {
+      "date": "2024-09-28",
+      "totalAssets": 364980000000,
+      "totalLiabilities": 308030000000,
+      "totalStockholdersEquity": 56950000000,
+      "cashAndCashEquivalents": 29943000000,
+      "cashAndShortTermInvestments": 65171000000,
+      "totalCurrentAssets": 152987000000,
+      "totalCurrentLiabilities": 176392000000,
+      "netReceivables": 33410000000,
+      "longTermDebt": 85750000000,
+      "totalDebt": 106629000000,
+      "weightedAverageShsOut": 15200000000
+    },
+    {
+      "date": "2023-09-30",
+      "totalAssets": 352583000000,
+      "totalLiabilities": 290437000000,
+      "totalStockholdersEquity": 62146000000,
+      "cashAndCashEquivalents": 29965000000,
+      "cashAndShortTermInvestments": 61555000000,
+      "totalCurrentAssets": 143566000000,
+      "totalCurrentLiabilities": 145308000000,
+      "netReceivables": 29508000000,
+      "longTermDebt": 95281000000,
+      "totalDebt": 111088000000,
+      "weightedAverageShsOut": 15500000000
+    }
+  ],
+  "cash_flow": [
+    {
+      "date": "2024-09-28",
+      "operatingCashFlow": 118254000000,
+      "capitalExpenditure": -9447000000,
+      "freeCashFlow": 108807000000
+    },
+    {
+      "date": "2023-09-30",
+      "operatingCashFlow": 110543000000,
+      "capitalExpenditure": -10959000000,
+      "freeCashFlow": 99584000000
+    }
+  ],
+  "dividends": [
+    {"date": "2024-11-08", "dividend": 0.25},
+    {"date": "2024-08-12", "dividend": 0.25}
+  ],
+  "splits": [
+    {"date": "2020-08-31", "split": 4.0}
+  ],
+  "shares_float": [
+    {"symbol": "AAPL", "floatShares": 15150000000, "outstandingShares": 15200000000, "freeFloat": 99.67}
+  ],
+  "insider_transactions": [
+    {"transactionDate": "2025-01-10", "transactionType": "P-Purchase", "securitiesTransacted": 1200, "value": 252000, "reportingName": "Jane Doe"}
+  ],
+  "company_officers": [
+    {"name": "Tim Cook", "title": "CEO", "pay": 63209845, "currencyPay": "USD"},
+    {"name": "Luca Maestri", "title": "Former CFO", "pay": 27101234, "currencyPay": "USD"}
+  ]
+}

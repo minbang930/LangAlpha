@@ -1,0 +1,65 @@
+{
+  "quote": {
+    "symbol": "MSFT",
+    "price": 430.0,
+    "beta": 0.91,
+    "dividendYield": 0.0074,
+    "payoutRatio": 0.28,
+    "sharesOutstanding": 7430000000
+  },
+  "income_statement": [
+    {
+      "date": "2024-06-30",
+      "revenue": 245122000000,
+      "grossProfit": 171008000000,
+      "operatingIncome": 109433000000,
+      "netIncome": 88136000000,
+      "weightedAverageShsOutDil": 7460000000,
+      "epsdiluted": 11.8
+    },
+    {
+      "date": "2023-06-30",
+      "revenue": 211915000000,
+      "grossProfit": 146052000000,
+      "operatingIncome": 88523000000,
+      "netIncome": 72361000000,
+      "weightedAverageShsOutDil": 7540000000,
+      "epsdiluted": 9.59
+    }
+  ],
+  "balance_sheet": [
+    {
+      "date": "2024-06-30",
+      "totalAssets": 512163000000,
+      "totalLiabilities": 243686000000,
+      "totalStockholdersEquity": 268477000000,
+      "cashAndCashEquivalents": 75531000000,
+      "cashAndShortTermInvestments": 163702000000,
+      "totalCurrentAssets": 159734000000,
+      "totalCurrentLiabilities": 125286000000,
+      "netReceivables": 56924000000,
+      "longTermDebt": 42173000000,
+      "totalDebt": 67127000000,
+      "weightedAverageShsOut": 7430000000
+    }
+  ],
+  "cash_flow": [
+    {
+      "date": "2024-06-30",
+      "operatingCashFlow": 118548000000,
+      "capitalExpenditure": -44477000000,
+      "freeCashFlow": 74071000000
+    }
+  ],
+  "dividends": [
+    {"date": "2024-11-21", "dividend": 0.83}
+  ],
+  "splits": [],
+  "shares_float": [
+    {"symbol": "MSFT", "floatShares": null, "outstandingShares": 7430000000, "freeFloat": null}
+  ],
+  "insider_transactions": [],
+  "company_officers": [
+    {"name": "Satya Nadella", "title": "CEO", "pay": null, "currencyPay": "USD"}
+  ]
+}
