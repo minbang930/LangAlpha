@@ -1,9 +1,26 @@
 """
-Server script
+Server script.
+
+When running directly on Windows, ensure the ``src`` package root is importable
+and force the selector event loop so psycopg async pools can start cleanly.
 """
 
 import argparse
+import asyncio
 import logging
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+SRC = ROOT / "src"
+if SRC.exists():
+    src_str = str(SRC)
+    if src_str not in sys.path:
+        sys.path.insert(0, src_str)
+
+if sys.platform == "win32":
+    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+
 import uvicorn
 
 logger = logging.getLogger(__name__)
@@ -61,7 +78,7 @@ if __name__ == "__main__":
 
     try:
         logger.info(f"Starting server on {args.host}:{args.port}")
-        uvicorn.run(
+        config = uvicorn.Config(
             "src.server.app:app",
             host=args.host,
             port=args.port,
@@ -70,6 +87,8 @@ if __name__ == "__main__":
             timeout_keep_alive=300,  # 5 minutes - for long-running workflows
             timeout_graceful_shutdown=60,  # 60 seconds for graceful shutdown
         )
+        server = uvicorn.Server(config)
+        asyncio.run(server.serve())
     except Exception as e:
         logger.error(f"Failed to start server: {str(e)}")
         exit(1)
