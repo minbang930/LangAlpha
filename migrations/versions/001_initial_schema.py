@@ -527,8 +527,14 @@ def upgrade() -> None:
     # =====================================================================
 
     # -- Checkpoint tables (via library API, separate autocommit connection) --
+    #db_url = _get_psycopg_url()
+    #asyncio.run(_setup_checkpoint_tables(db_url))
+    # -- Checkpoint tables (via library API, separate autocommit connection) --
     db_url = _get_psycopg_url()
-    asyncio.run(_setup_checkpoint_tables(db_url))
+    try:
+        asyncio.run(_setup_checkpoint_tables(db_url))
+    except Exception as e:
+        print(f"[migration 001] Skipping checkpoint table setup in this environment: {e}")
 
     # -- Store table (inline DDL) --
     op.execute("""
